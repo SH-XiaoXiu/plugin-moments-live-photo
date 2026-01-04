@@ -86,6 +86,9 @@ public class Moment extends AbstractExtension {
 
         @Schema(description = "Origin type of media.")
         private String originType;
+
+        @Schema(description = "Video URL for Live Photo")
+        private String videoUrl;
     }
 
     public enum MomentMediaType {
@@ -93,7 +96,7 @@ public class Moment extends AbstractExtension {
         VIDEO,
         POST,
         AUDIO,
-        // TODO Might add more types here in the future
+        LIVE_PHOTO,
     }
 
     public enum MomentVisible {

@@ -38,13 +38,20 @@ export interface MomentMedia {
      * @memberof MomentMedia
      */
     'url'?: string;
+    /**
+     * Video URL for Live Photo
+     * @type {string}
+     * @memberof MomentMedia
+     */
+    'videoUrl'?: string;
 }
 
 export const MomentMediaTypeEnum = {
     Photo: 'PHOTO',
     Video: 'VIDEO',
     Post: 'POST',
-    Audio: 'AUDIO'
+    Audio: 'AUDIO',
+    LivePhoto: 'LIVE_PHOTO'
 } as const;
 
 export type MomentMediaTypeEnum = typeof MomentMediaTypeEnum[keyof typeof MomentMediaTypeEnum];

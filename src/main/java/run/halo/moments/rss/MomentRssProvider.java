@@ -146,7 +146,7 @@ public class MomentRssProvider implements RssRouteItem {
     private String generateSingleMediaHtml(Moment.MomentMedia media) {
         var url = media.getUrl();
         return switch (media.getType()) {
-            case PHOTO -> generatePhotoHtml(media);
+            case PHOTO, LIVE_PHOTO -> generatePhotoHtml(media);
             case VIDEO ->
                 String.format("<video controls><source src=\"%s\" type=\"video/mp4\" /></video>",
                     url);
