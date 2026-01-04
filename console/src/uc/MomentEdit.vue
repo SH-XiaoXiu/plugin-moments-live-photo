@@ -3,13 +3,16 @@ import { momentsUcApiClient } from "@/api";
 import type { Moment, MomentMedia, MomentMediaTypeEnum } from "@/api/generated";
 import MediaCard from "@/components/MediaCard.vue";
 import { useUCTagQueryFetch } from "@/composables/use-tag";
-import { IconEye, IconEyeOff, Toast, VButton, VLoading } from "@halo-dev/components";
+import { isLivePhotoFile, parseLivePhoto, convertHeicToJpeg, isHeicFile, type LivePhotoData } from "@/composables/use-live-photo";
+import { IconEye, IconEyeOff, Toast, VButton, VLoading, VModal, VSpace } from "@halo-dev/components";
+import { ucApiClient } from "@halo-dev/api-client";
 import type { AttachmentLike } from "@halo-dev/ui-shared";
 import { useQueryClient } from "@tanstack/vue-query";
 import { cloneDeep } from "es-toolkit";
 import { computed, defineAsyncComponent, onMounted, ref, toRaw } from "vue";
 import SendMoment from "~icons/ic/sharp-send";
 import TablerPhoto from "~icons/tabler/photo";
+import TablerLivePhoto from "~icons/tabler/live-photo";
 
 const TextEditor = defineAsyncComponent({
   loader: () => import("@/components/TextEditor.vue"),
@@ -293,6 +296,158 @@ function handleKeydown(event: KeyboardEvent) {
     return false;
   }
 }
+
+// Live Photo 相关
+const livePhotoImageInputRef = ref<HTMLInputElement | null>(null);
+const livePhotoVideoInputRef = ref<HTMLInputElement | null>(null);
+const livePhotoModalVisible = ref(false);
+const livePhotoUploading = ref(false);
+const pendingLivePhoto = ref<LivePhotoData | null>(null);
+const pendingImageFile = ref<File | null>(null);
+const pendingVideoFile = ref<File | null>(null);
+const livePhotoPreviewUrl = ref<string>("");
+const livePhotoStep = ref<"image" | "video" | "confirm">("image");
+
+function handleLivePhotoClick() {
+  if (!addMediumVerify()) return;
+  livePhotoStep.value = "image";
+  livePhotoImageInputRef.value?.click();
+}
+
+async function handleLivePhotoImageChange(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+
+  // 检查是否是 .livp 文件
+  if (isLivePhotoFile(file)) {
+    try {
+      const livePhotoData = await parseLivePhoto(file);
+      // 如果是 HEIC 格式，转换为 JPEG
+      if (isHeicFile(livePhotoData.imageFile)) {
+        Toast.info("正在转换 HEIC 图片...");
+        livePhotoData.imageFile = await convertHeicToJpeg(livePhotoData.imageFile);
+        livePhotoData.imageName = livePhotoData.imageFile.name;
+      }
+      pendingLivePhoto.value = livePhotoData;
+      pendingImageFile.value = null;
+      pendingVideoFile.value = null;
+      livePhotoPreviewUrl.value = URL.createObjectURL(livePhotoData.imageFile);
+      livePhotoStep.value = "confirm";
+      livePhotoModalVisible.value = true;
+    } catch (error) {
+      Toast.error("解析实况照片失败：" + (error as Error).message);
+    }
+    input.value = "";
+    return;
+  }
+
+  // 普通图片处理
+  let imageFile = file;
+  // 如果是 HEIC 格式，转换为 JPEG
+  if (isHeicFile(file)) {
+    try {
+      Toast.info("正在转换 HEIC 图片...");
+      imageFile = await convertHeicToJpeg(file);
+    } catch (error) {
+      Toast.error((error as Error).message);
+      input.value = "";
+      return;
+    }
+  }
+
+  // 进入第二步选择视频
+  pendingImageFile.value = imageFile;
+  pendingLivePhoto.value = null;
+  livePhotoPreviewUrl.value = URL.createObjectURL(imageFile);
+  livePhotoStep.value = "video";
+  livePhotoModalVisible.value = true;
+  input.value = "";
+}
+
+function handleSelectVideo() {
+  livePhotoVideoInputRef.value?.click();
+}
+
+function handleLivePhotoVideoChange(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+
+  pendingVideoFile.value = file;
+  livePhotoStep.value = "confirm";
+  input.value = "";
+}
+
+async function handleLivePhotoConfirm(keepLiveEffect: boolean) {
+  // 获取图片和视频文件
+  const imageFile = pendingLivePhoto.value?.imageFile || pendingImageFile.value;
+  const videoFile = pendingLivePhoto.value?.videoFile || pendingVideoFile.value;
+
+  if (!imageFile) return;
+
+  livePhotoUploading.value = true;
+  try {
+    // 上传图片
+    const { data: imageAttachment } =
+      await ucApiClient.storage.attachment.uploadAttachmentForUc({
+        file: imageFile,
+      });
+    const imageUrl = imageAttachment.status?.permalink;
+
+    if (!formState.value.spec.content.medium) {
+      formState.value.spec.content.medium = [];
+    }
+
+    if (keepLiveEffect && videoFile) {
+      // 上传视频
+      const { data: videoAttachment } =
+        await ucApiClient.storage.attachment.uploadAttachmentForUc({
+          file: videoFile,
+        });
+      const videoUrl = videoAttachment.status?.permalink;
+
+      // 添加 LIVE_PHOTO 类型
+      formState.value.spec.content.medium.push({
+        type: "LIVE_PHOTO" as MomentMediaTypeEnum,
+        url: imageUrl,
+        videoUrl: videoUrl,
+        originType: imageFile.type,
+      } as MomentMedia);
+      Toast.success("实况照片上传成功");
+    } else {
+      // 仅添加图片
+      formState.value.spec.content.medium.push({
+        type: "PHOTO" as MomentMediaTypeEnum,
+        url: imageUrl,
+        originType: imageFile.type,
+      } as MomentMedia);
+      Toast.success("图片上传成功");
+    }
+  } catch (error) {
+    Toast.error("上传失败：" + (error as Error).message);
+  } finally {
+    livePhotoUploading.value = false;
+    livePhotoModalVisible.value = false;
+    cleanupLivePhotoState();
+  }
+}
+
+function cleanupLivePhotoState() {
+  if (livePhotoPreviewUrl.value) {
+    URL.revokeObjectURL(livePhotoPreviewUrl.value);
+    livePhotoPreviewUrl.value = "";
+  }
+  pendingLivePhoto.value = null;
+  pendingImageFile.value = null;
+  pendingVideoFile.value = null;
+  livePhotoStep.value = "image";
+}
+
+function handleLivePhotoModalClose() {
+  livePhotoModalVisible.value = false;
+  cleanupLivePhotoState();
+}
 </script>
 
 <template>
@@ -325,14 +480,101 @@ function handleKeydown(event: KeyboardEvent) {
         </li>
       </ul>
     </div>
+    <!-- Live Photo 图片选择 -->
+    <input
+      ref="livePhotoImageInputRef"
+      type="file"
+      accept=".livp,image/*"
+      class=":uno: hidden"
+      @change="handleLivePhotoImageChange"
+    />
+    <!-- Live Photo 视频选择 -->
+    <input
+      ref="livePhotoVideoInputRef"
+      type="file"
+      accept="video/*"
+      class=":uno: hidden"
+      @change="handleLivePhotoVideoChange"
+    />
+
+    <!-- Live Photo 弹窗 -->
+    <VModal
+      :visible="livePhotoModalVisible"
+      :title="livePhotoStep === 'video' ? '选择实况视频' : '实况照片'"
+      :width="400"
+      @close="handleLivePhotoModalClose"
+    >
+      <div class=":uno: flex flex-col items-center space-y-4">
+        <div class=":uno: relative aspect-square w-48 overflow-hidden rounded-lg border">
+          <img
+            v-if="livePhotoPreviewUrl"
+            :src="livePhotoPreviewUrl"
+            class=":uno: size-full object-cover"
+          />
+          <div
+            v-if="livePhotoStep === 'confirm' && (pendingVideoFile || pendingLivePhoto)"
+            class=":uno: absolute left-2 top-2 rounded bg-black/60 px-2 py-1 text-xs text-white"
+          >
+            LIVE
+          </div>
+        </div>
+
+        <!-- 步骤提示 -->
+        <div v-if="livePhotoStep === 'video'" class=":uno: text-center">
+          <p class=":uno: text-sm text-gray-600">请选择对应的实况视频文件</p>
+          <p class=":uno: text-xs text-gray-400 mt-1">通常是同名的 .MOV 文件</p>
+        </div>
+        <div v-else-if="livePhotoStep === 'confirm'">
+          <p class=":uno: text-sm text-gray-600">是否保留实况效果？</p>
+        </div>
+      </div>
+
+      <template #footer>
+        <VSpace>
+          <!-- 选择视频步骤 -->
+          <template v-if="livePhotoStep === 'video'">
+            <VButton @click="handleLivePhotoConfirm(false)">
+              仅上传图片
+            </VButton>
+            <VButton type="primary" @click="handleSelectVideo">
+              选择视频
+            </VButton>
+          </template>
+          <!-- 确认步骤 -->
+          <template v-else-if="livePhotoStep === 'confirm'">
+            <VButton :loading="livePhotoUploading" @click="handleLivePhotoConfirm(false)">
+              仅上传图片
+            </VButton>
+            <VButton
+              type="primary"
+              :loading="livePhotoUploading"
+              @click="handleLivePhotoConfirm(true)"
+            >
+              保留实况
+            </VButton>
+          </template>
+        </VSpace>
+      </template>
+    </VModal>
+
     <div class=":uno: flex justify-between bg-white px-3.5 py-2">
-      <div class=":uno: h-fit">
+      <div class=":uno: flex h-fit space-x-1">
         <div
+          v-tooltip="{ content: '选择媒体' }"
           class=":uno: group flex cursor-pointer items-center justify-center rounded-full p-2 hover:bg-sky-600/10"
         >
           <TablerPhoto
             class=":uno: size-full text-base text-gray-600 group-hover:text-sky-600"
             @click="addMediumVerify() && (attachmentSelectorModal = true)"
+          />
+        </div>
+        <div
+          v-tooltip="{ content: '上传实况照片' }"
+          class=":uno: group flex cursor-pointer items-center justify-center rounded-full p-2 hover:bg-amber-600/10"
+        >
+          <TablerLivePhoto
+            class=":uno: size-full text-base text-gray-600 group-hover:text-amber-600"
+            @click="handleLivePhotoClick"
           />
         </div>
       </div>
