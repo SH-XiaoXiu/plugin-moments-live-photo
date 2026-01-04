@@ -57,6 +57,20 @@ const getExtname = (type?: string) => {
         />
       </div>
     </template>
+    <template v-else-if="media.type == 'LIVE_PHOTO'">
+      <div class=":uno: aspect-square relative">
+        <img
+          :src="utils.attachment.getThumbnailUrl(media.url!, 'S')"
+          class=":uno: size-full object-cover"
+          loading="lazy"
+        />
+        <div
+          class=":uno: absolute left-1 top-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-white"
+        >
+          LIVE
+        </div>
+      </div>
+    </template>
     <template v-else-if="media.type == 'VIDEO'">
       <div class=":uno: aspect-square">
         <video
