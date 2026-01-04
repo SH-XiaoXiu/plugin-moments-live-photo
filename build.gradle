@@ -1,6 +1,6 @@
 plugins {
     id "com.github.node-gradle.node" version "5.0.0"
-    id "io.freefair.lombok" version "8.0.0-rc2"
+    id "io.freefair.lombok" version "8.6"
     id "run.halo.plugin.devtools" version "0.4.1"
     id 'java'
 }
@@ -47,7 +47,7 @@ build {
 }
 
 halo {
-    version = '2.22.0-alpha.2'
+    version = '2.22.0'
     debug = true;
 }
 
