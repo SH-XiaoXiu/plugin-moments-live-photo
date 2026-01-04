@@ -79,3 +79,7 @@ application-local.properties
 /workplace/
 /src/main/resources/console/
 /src/main/resources/templates/
+
+# Claude Code
+.claude/
+CLAUDE.md
