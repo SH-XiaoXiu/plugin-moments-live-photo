@@ -216,7 +216,7 @@
 
     modalImg = document.createElement('img');
     modalVideo = document.createElement('video');
-    modalVideo.muted = true;
+    modalVideo.muted = false;  // 允许播放声音
     modalVideo.loop = true;
     modalVideo.playsInline = true;
 
@@ -303,10 +303,11 @@
     document.body.style.overflow = '';
   }
 
-  // 创建 Live Photo 元素
+  // 创建 Live Photo 元素（列表页只显示图片和标签，视频在模态框中加载）
   function createLivePhotoElement(imageUrl, videoUrl) {
     const container = document.createElement('span');
     container.className = 'halo-live-photo fancybox mo_img';
+    container.style.cssText = 'position:relative;display:inline-block;cursor:pointer;';
 
     // 创建图片
     const img = document.createElement('img');
@@ -314,15 +315,7 @@
     img.loading = 'lazy';
     img.alt = 'Live Photo';
 
-    // 创建视频
-    const video = document.createElement('video');
-    video.src = videoUrl;
-    video.muted = true;
-    video.loop = true;
-    video.playsInline = true;
-    video.preload = 'auto';
-
-    // 创建 LIVE 标签 (iPhone 风格) - 使用 div 避免主题对 span 的样式覆盖
+    // 创建 LIVE 标签 (iPhone 风格)
     const badge = document.createElement('div');
     badge.className = 'halo-live-badge';
     badge.textContent = 'LIVE';
@@ -358,89 +351,43 @@
     });
 
     container.appendChild(img);
-    container.appendChild(video);
     container.appendChild(badge);
 
-    // 播放控制
-    let isPlaying = false;
-    let longPressTimer = null;
-    let lastTapTime = 0;
-    let tapTimeout = null;
+    // 列表页交互：单击打开模态框（与普通图片一致）
+    // 长按播放功能只在模态框内
 
-    function startPlaying() {
-      if (isPlaying) return;
-      isPlaying = true;
-      container.classList.add('playing');
-      video.currentTime = 0;
-      video.play().catch(() => {});
-    }
-
-    function stopPlaying() {
-      if (!isPlaying) return;
-      isPlaying = false;
-      container.classList.remove('playing');
-      video.pause();
-    }
-
-    // 鼠标事件
-    container.addEventListener('mousedown', (e) => {
+    // 单击打开模态框（桌面端）
+    container.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      startPlaying();
+      openModal(imageUrl, videoUrl);
     });
 
-    container.addEventListener('mouseup', stopPlaying);
-    container.addEventListener('mouseleave', stopPlaying);
+    // 触摸事件 - 单击打开模态框（移动端）
+    // 使用 passive: true 允许正常滑动
+    let touchStartTime = 0;
+    let touchMoved = false;
 
-    // 触摸事件 (移动端)
-    container.addEventListener('touchstart', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
+    container.addEventListener('touchstart', () => {
+      touchStartTime = Date.now();
+      touchMoved = false;
+    }, { passive: true });
 
-      const now = Date.now();
-      const timeSinceLastTap = now - lastTapTime;
+    container.addEventListener('touchmove', () => {
+      touchMoved = true;
+    }, { passive: true });
 
-      // 检测双击 (两次点击间隔 < 300ms)
-      if (timeSinceLastTap < 300 && timeSinceLastTap > 0) {
-        // 双击 - 打开模态框
-        clearTimeout(tapTimeout);
-        clearTimeout(longPressTimer);
-        lastTapTime = 0;
+    container.addEventListener('touchend', (e) => {
+      // 只有短按且没有移动才打开模态框
+      const touchDuration = Date.now() - touchStartTime;
+      if (!touchMoved && touchDuration < 300) {
+        e.preventDefault();
         openModal(imageUrl, videoUrl);
-        return;
       }
-
-      lastTapTime = now;
-
-      // 延迟启动长按计时器，避免与双击冲突
-      tapTimeout = setTimeout(() => {
-        longPressTimer = setTimeout(startPlaying, 150);
-      }, 150);
-    }, { passive: false });
-
-    container.addEventListener('touchend', () => {
-      clearTimeout(longPressTimer);
-      clearTimeout(tapTimeout);
-      stopPlaying();
-    });
-
-    container.addEventListener('touchcancel', () => {
-      clearTimeout(longPressTimer);
-      clearTimeout(tapTimeout);
-      stopPlaying();
     });
 
     // 阻止右键菜单
     container.addEventListener('contextmenu', (e) => e.preventDefault());
-    container.addEventListener('click', (e) => e.stopPropagation());
-
-    // 双击放大查看 (桌面端)
-    container.addEventListener('dblclick', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      stopPlaying();
-      openModal(imageUrl, videoUrl);
-    });
 
     return container;
   }
