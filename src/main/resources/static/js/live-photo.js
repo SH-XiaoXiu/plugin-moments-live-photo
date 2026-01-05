@@ -22,7 +22,7 @@
       display: inline-block !important;
       border-radius: 8px !important;
       transform: scale(1);
-      transition: transform 0.15s ease-out !important;
+      transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1) !important;
     }
     .halo-live-photo.playing {
       transform: scale(1.02) !important;
@@ -31,7 +31,7 @@
       width: 100% !important;
       height: 100% !important;
       object-fit: cover !important;
-      transition: opacity 0.15s ease-out !important;
+      transition: opacity 0.4s cubic-bezier(0.4, 0, 0.2, 1) !important;
       display: block !important;
       margin: 0 !important;
       padding: 0 !important;
@@ -44,7 +44,7 @@
       height: 100% !important;
       object-fit: cover !important;
       opacity: 0 !important;
-      transition: opacity 0.15s ease-out !important;
+      transition: opacity 0.4s cubic-bezier(0.4, 0, 0.2, 1) !important;
       margin: 0 !important;
       padding: 0 !important;
     }
@@ -116,7 +116,10 @@
       left: 50% !important;
       transform: translate(-50%, -50%) !important;
       opacity: 0 !important;
-      transition: opacity 0.15s ease-out !important;
+      transition: opacity 0.4s cubic-bezier(0.4, 0, 0.2, 1) !important;
+    }
+    .halo-live-photo-modal .modal-content img {
+      transition: opacity 0.4s cubic-bezier(0.4, 0, 0.2, 1) !important;
     }
     .halo-live-photo-modal .modal-content.playing img {
       opacity: 0 !important;
@@ -204,6 +207,9 @@
   let modalVideo = null;
   let modalBadge = null;
   let isModalPlaying = false;
+  let longPressTimer = null;
+  let hasPlayedOnce = false;  // 是否已播放过一次（首次自动播放）
+  const LONG_PRESS_DELAY = 200;  // 长按延迟 200ms，模拟 Apple 风格
 
   function createModal() {
     if (modal) return;
@@ -215,10 +221,24 @@
     modalContent.className = 'modal-content';
 
     modalImg = document.createElement('img');
+    // 确保模态框图片初始可见
+    modalImg.style.opacity = '1';
+    modalImg.style.display = 'block';
+    // 处理模态框图片加载失败
+    modalImg.onerror = function() {
+      console.warn('模态框图片加载失败');
+      if (!modalImg.dataset.retried) {
+        modalImg.dataset.retried = 'true';
+        const currentSrc = modalImg.src;
+        setTimeout(() => { modalImg.src = currentSrc; }, 500);
+      }
+    };
+
     modalVideo = document.createElement('video');
     modalVideo.muted = false;  // 允许播放声音
-    modalVideo.loop = true;
+    modalVideo.loop = false;   // 不循环，播放一次后停止
     modalVideo.playsInline = true;
+    modalVideo.preload = 'none';  // 避免预加载导致页面加载慢
 
     modalBadge = document.createElement('span');
     modalBadge.className = 'modal-badge';
@@ -253,7 +273,7 @@
       }
     });
 
-    // 模态框内长按播放
+    // 模态框内长按播放 - Apple 风格
     function startModalPlaying() {
       if (isModalPlaying) return;
       isModalPlaying = true;
@@ -267,31 +287,104 @@
       isModalPlaying = false;
       modalContent.classList.remove('playing');
       modalVideo.pause();
+      // 确保图片重新显示
+      modalImg.style.opacity = '1';
     }
 
-    modalContent.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      startModalPlaying();
+    // 视频播放结束时自动停止（不循环）
+    modalVideo.addEventListener('ended', () => {
+      stopModalPlaying();
     });
-    modalContent.addEventListener('mouseup', stopModalPlaying);
-    modalContent.addEventListener('mouseleave', stopModalPlaying);
 
-    modalContent.addEventListener('touchstart', (e) => {
+    // 长按开始 - 带延迟
+    function handlePressStart(e) {
       e.preventDefault();
-      startModalPlaying();
-    }, { passive: false });
-    modalContent.addEventListener('touchend', stopModalPlaying);
-    modalContent.addEventListener('touchcancel', stopModalPlaying);
+      // 清除之前的定时器
+      if (longPressTimer) {
+        clearTimeout(longPressTimer);
+      }
+      // 延迟后开始播放
+      longPressTimer = setTimeout(() => {
+        startModalPlaying();
+      }, LONG_PRESS_DELAY);
+    }
+
+    // 长按结束
+    function handlePressEnd() {
+      // 清除定时器（如果还没触发）
+      if (longPressTimer) {
+        clearTimeout(longPressTimer);
+        longPressTimer = null;
+      }
+      stopModalPlaying();
+    }
+
+    modalContent.addEventListener('mousedown', handlePressStart);
+    modalContent.addEventListener('mouseup', handlePressEnd);
+    modalContent.addEventListener('mouseleave', handlePressEnd);
+
+    modalContent.addEventListener('touchstart', handlePressStart, { passive: false });
+    modalContent.addEventListener('touchend', handlePressEnd);
+    modalContent.addEventListener('touchcancel', handlePressEnd);
   }
 
   function openModal(imageUrl, videoUrl) {
     createModal();
-    modalImg.src = imageUrl;
-    modalVideo.src = videoUrl;
+
+    // 重置状态
     modalContent.classList.remove('playing');
     isModalPlaying = false;
-    modal.classList.add('active');
-    document.body.style.overflow = 'hidden';
+    hasPlayedOnce = false;
+
+    // 重置图片状态，确保图片可见
+    modalImg.style.opacity = '1';
+    modalImg.dataset.retried = '';
+
+    // 先设置视频 src，让它开始预加载
+    modalVideo.src = videoUrl;
+    modalVideo.load();
+
+    // 设置图片，确保图片加载完成后再显示
+    modalImg.onload = function() {
+      // 图片加载完成，显示模态框
+      modal.classList.add('active');
+      document.body.style.overflow = 'hidden';
+
+      // 首次打开自动播放一次
+      if (!hasPlayedOnce) {
+        hasPlayedOnce = true;
+        // 稍微延迟后自动播放，让用户看到图片先
+        setTimeout(() => {
+          if (modal.classList.contains('active') && !isModalPlaying) {
+            isModalPlaying = true;
+            modalContent.classList.add('playing');
+            modalVideo.currentTime = 0;
+            modalVideo.play().catch(() => {});
+          }
+        }, 300);
+      }
+    };
+
+    // 如果图片已经缓存，onload 可能不会触发，需要检查
+    if (modalImg.src === imageUrl && modalImg.complete) {
+      modal.classList.add('active');
+      document.body.style.overflow = 'hidden';
+
+      // 首次打开自动播放一次
+      if (!hasPlayedOnce) {
+        hasPlayedOnce = true;
+        setTimeout(() => {
+          if (modal.classList.contains('active') && !isModalPlaying) {
+            isModalPlaying = true;
+            modalContent.classList.add('playing');
+            modalVideo.currentTime = 0;
+            modalVideo.play().catch(() => {});
+          }
+        }, 300);
+      }
+    } else {
+      modalImg.src = imageUrl;
+    }
   }
 
   function closeModal() {
@@ -299,6 +392,12 @@
     modal.classList.remove('active');
     modalContent.classList.remove('playing');
     isModalPlaying = false;
+    hasPlayedOnce = false;
+    // 清除长按定时器
+    if (longPressTimer) {
+      clearTimeout(longPressTimer);
+      longPressTimer = null;
+    }
     modalVideo.pause();
     document.body.style.overflow = '';
   }
@@ -311,9 +410,21 @@
 
     // 创建图片
     const img = document.createElement('img');
-    img.src = imageUrl;
     img.loading = 'lazy';
     img.alt = 'Live Photo';
+    // 确保图片初始可见
+    img.style.opacity = '1';
+    // 处理图片加载失败
+    img.onerror = function() {
+      console.warn('Live Photo 图片加载失败:', imageUrl);
+      // 尝试重新加载一次
+      if (!img.dataset.retried) {
+        img.dataset.retried = 'true';
+        setTimeout(() => { img.src = imageUrl; }, 500);
+      }
+    };
+    // 设置 src（放在最后，确保事件处理器已绑定）
+    img.src = imageUrl;
 
     // 创建 LIVE 标签 (iPhone 风格)
     const badge = document.createElement('div');
@@ -471,12 +582,11 @@
     imgList.setAttribute('num', medium.length.toString());
   }
 
-  // 扫描页面中的所有 moment
+  // 扫描页面中的所有 moment - 并行处理，加快加载速度
   async function scanAndProcess() {
     const moments = document.querySelectorAll('[id^="post-moment-"]');
-    for (const moment of moments) {
-      await processMomentElement(moment);
-    }
+    // 并行处理所有 moment，避免串行等待
+    await Promise.all(Array.from(moments).map(moment => processMomentElement(moment)));
   }
 
   // 初始化
