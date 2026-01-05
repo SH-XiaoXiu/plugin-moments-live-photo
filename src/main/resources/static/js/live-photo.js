@@ -422,15 +422,19 @@
     return container;
   }
 
-  // 从 API 获取 moment 数据
+  // 从公开 API 获取 moment 数据（无需登录）
   async function fetchMomentData(momentName) {
     try {
-      // 使用 core API
-      const response = await fetch(`/apis/moment.halo.run/v1alpha1/moments/${momentName}`);
+      const response = await fetch(`/moments/-/data/${momentName}`);
       if (!response.ok) return null;
+
+      const contentType = response.headers.get('content-type');
+      if (!contentType || !contentType.includes('application/json')) {
+        return null;
+      }
+
       return await response.json();
     } catch (error) {
-      console.error('Failed to fetch moment:', momentName, error);
       return null;
     }
   }
