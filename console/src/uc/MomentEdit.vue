@@ -3,7 +3,7 @@ import { momentsUcApiClient } from "@/api";
 import type { Moment, MomentMedia, MomentMediaTypeEnum } from "@/api/generated";
 import MediaCard from "@/components/MediaCard.vue";
 import { useUCTagQueryFetch } from "@/composables/use-tag";
-import { isLivePhotoFile, parseLivePhoto, convertHeicToJpeg, isHeicFile, type LivePhotoData } from "@/composables/use-live-photo";
+import { isLivePhotoFile, parseLivePhoto, convertHeicToJpeg, isHeicFile, detectLivePhotoMatches, type LivePhotoData, type LivePhotoMatch } from "@/composables/use-live-photo";
 import { IconEye, IconEyeOff, Toast, VButton, VLoading, VModal, VSpace } from "@halo-dev/components";
 import { ucApiClient } from "@halo-dev/api-client";
 import type { AttachmentLike } from "@halo-dev/ui-shared";
@@ -306,7 +306,11 @@ const pendingLivePhoto = ref<LivePhotoData | null>(null);
 const pendingImageFile = ref<File | null>(null);
 const pendingVideoFile = ref<File | null>(null);
 const livePhotoPreviewUrl = ref<string>("");
-const livePhotoStep = ref<"image" | "video" | "confirm">("image");
+const livePhotoStep = ref<"image" | "video" | "confirm" | "batch">("image");
+// 批量上传相关
+const pendingMatches = ref<LivePhotoMatch[]>([]);
+const pendingUnmatchedFiles = ref<File[]>([]);
+const batchUploadProgress = ref({ current: 0, total: 0 });
 
 function handleLivePhotoClick() {
   if (!addMediumVerify()) return;
@@ -314,16 +318,15 @@ function handleLivePhotoClick() {
   livePhotoImageInputRef.value?.click();
 }
 
-async function handleLivePhotoImageChange(event: Event) {
+async function handleLivePhotoFileChange(event: Event) {
   const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
-  if (!file) return;
+  const files = Array.from(input.files || []);
+  if (files.length === 0) return;
 
-  // 检查是否是 .livp 文件
-  if (isLivePhotoFile(file)) {
+  // 单个 .livp 文件处理
+  if (files.length === 1 && isLivePhotoFile(files[0])) {
     try {
-      const livePhotoData = await parseLivePhoto(file);
-      // 如果是 HEIC 格式，转换为 JPEG
+      const livePhotoData = await parseLivePhoto(files[0]);
       if (isHeicFile(livePhotoData.imageFile)) {
         Toast.info("正在转换 HEIC 图片...");
         livePhotoData.imageFile = await convertHeicToJpeg(livePhotoData.imageFile);
@@ -342,26 +345,49 @@ async function handleLivePhotoImageChange(event: Event) {
     return;
   }
 
-  // 普通图片处理
-  let imageFile = file;
-  // 如果是 HEIC 格式，转换为 JPEG
-  if (isHeicFile(file)) {
-    try {
-      Toast.info("正在转换 HEIC 图片...");
-      imageFile = await convertHeicToJpeg(file);
-    } catch (error) {
-      Toast.error((error as Error).message);
-      input.value = "";
-      return;
+  // 多文件处理 - 检测同名配对
+  const { matches, unmatchedFiles } = detectLivePhotoMatches(files);
+
+  // 转换 HEIC 文件
+  for (const match of matches) {
+    if (isHeicFile(match.imageFile)) {
+      Toast.info(`正在转换 ${match.imageFile.name}...`);
+      match.imageFile = await convertHeicToJpeg(match.imageFile);
+    }
+  }
+  for (let i = 0; i < unmatchedFiles.length; i++) {
+    if (isHeicFile(unmatchedFiles[i])) {
+      Toast.info(`正在转换 ${unmatchedFiles[i].name}...`);
+      unmatchedFiles[i] = await convertHeicToJpeg(unmatchedFiles[i]);
     }
   }
 
-  // 进入第二步选择视频
-  pendingImageFile.value = imageFile;
-  pendingLivePhoto.value = null;
-  livePhotoPreviewUrl.value = URL.createObjectURL(imageFile);
-  livePhotoStep.value = "video";
-  livePhotoModalVisible.value = true;
+  if (matches.length > 0) {
+    // 有配对的 Live Photo
+    pendingMatches.value = matches;
+    pendingUnmatchedFiles.value = unmatchedFiles;
+    livePhotoStep.value = "batch";
+    livePhotoModalVisible.value = true;
+  } else if (unmatchedFiles.length === 1) {
+    // 单个未配对的图片/视频
+    const file = unmatchedFiles[0];
+    if (file.type.startsWith("image/")) {
+      pendingImageFile.value = file;
+      pendingLivePhoto.value = null;
+      livePhotoPreviewUrl.value = URL.createObjectURL(file);
+      livePhotoStep.value = "video";
+      livePhotoModalVisible.value = true;
+    } else {
+      Toast.warning("请先选择图片");
+    }
+  } else if (unmatchedFiles.length > 1) {
+    // 多个未配对文件
+    pendingMatches.value = [];
+    pendingUnmatchedFiles.value = unmatchedFiles;
+    livePhotoStep.value = "batch";
+    livePhotoModalVisible.value = true;
+  }
+
   input.value = "";
 }
 
@@ -441,12 +467,87 @@ function cleanupLivePhotoState() {
   pendingLivePhoto.value = null;
   pendingImageFile.value = null;
   pendingVideoFile.value = null;
+  pendingMatches.value = [];
+  pendingUnmatchedFiles.value = [];
+  batchUploadProgress.value = { current: 0, total: 0 };
   livePhotoStep.value = "image";
 }
 
 function handleLivePhotoModalClose() {
   livePhotoModalVisible.value = false;
   cleanupLivePhotoState();
+}
+
+// 批量上传处理
+async function handleBatchUpload() {
+  const matches = pendingMatches.value;
+  const unmatchedImages = pendingUnmatchedFiles.value.filter((f) => f.type.startsWith("image/"));
+  const total = matches.length + unmatchedImages.length;
+
+  if (total === 0) {
+    Toast.warning("没有可上传的文件");
+    return;
+  }
+
+  livePhotoUploading.value = true;
+  batchUploadProgress.value = { current: 0, total };
+
+  if (!formState.value.spec.content.medium) {
+    formState.value.spec.content.medium = [];
+  }
+
+  try {
+    // 上传配对的 Live Photo
+    for (const match of matches) {
+      batchUploadProgress.value.current++;
+
+      // 上传图片
+      const { data: imageAttachment } =
+        await ucApiClient.storage.attachment.uploadAttachmentForUc({
+          file: match.imageFile,
+        });
+      const imageUrl = imageAttachment.status?.permalink;
+
+      // 上传视频
+      const { data: videoAttachment } =
+        await ucApiClient.storage.attachment.uploadAttachmentForUc({
+          file: match.videoFile,
+        });
+      const videoUrl = videoAttachment.status?.permalink;
+
+      formState.value.spec.content.medium.push({
+        type: "LIVE_PHOTO" as MomentMediaTypeEnum,
+        url: imageUrl || "",
+        videoUrl: videoUrl || "",
+        originType: match.imageFile.type,
+      } as MomentMedia);
+    }
+
+    // 上传未配对的图片（作为普通图片）
+    for (const imageFile of unmatchedImages) {
+      batchUploadProgress.value.current++;
+
+      const { data: imageAttachment } =
+        await ucApiClient.storage.attachment.uploadAttachmentForUc({
+          file: imageFile,
+        });
+      const imageUrl = imageAttachment.status?.permalink;
+
+      formState.value.spec.content.medium.push({
+        type: "PHOTO" as MomentMediaTypeEnum,
+        url: imageUrl || "",
+        originType: imageFile.type,
+      } as MomentMedia);
+    }
+
+    Toast.success(`成功上传 ${matches.length} 个实况照片，${unmatchedImages.length} 张图片`);
+  } catch (error) {
+    Toast.error("上传失败：" + (error as Error).message);
+  } finally {
+    livePhotoUploading.value = false;
+    livePhotoModalVisible.value = false;
+    cleanupLivePhotoState();
+  }
 }
 </script>
 
@@ -480,15 +581,16 @@ function handleLivePhotoModalClose() {
         </li>
       </ul>
     </div>
-    <!-- Live Photo 图片选择 -->
+    <!-- Live Photo 文件选择（支持多选） -->
     <input
       ref="livePhotoImageInputRef"
       type="file"
-      accept=".livp,image/*"
+      accept=".livp,image/*,video/*"
+      multiple
       class=":uno: hidden"
-      @change="handleLivePhotoImageChange"
+      @change="handleLivePhotoFileChange"
     />
-    <!-- Live Photo 视频选择 -->
+    <!-- Live Photo 视频选择（单独选择时使用） -->
     <input
       ref="livePhotoVideoInputRef"
       type="file"
@@ -500,11 +602,62 @@ function handleLivePhotoModalClose() {
     <!-- Live Photo 弹窗 -->
     <VModal
       :visible="livePhotoModalVisible"
-      :title="livePhotoStep === 'video' ? '选择实况视频' : '实况照片'"
-      :width="400"
+      :title="livePhotoStep === 'video' ? '选择实况视频' : livePhotoStep === 'batch' ? '批量上传' : '实况照片'"
+      :width="livePhotoStep === 'batch' ? 500 : 400"
       @close="handleLivePhotoModalClose"
     >
-      <div class=":uno: flex flex-col items-center space-y-4">
+      <!-- 批量上传模式 -->
+      <div v-if="livePhotoStep === 'batch'" class=":uno: space-y-4">
+        <!-- Live Photo 配对 -->
+        <div v-if="pendingMatches.length > 0">
+          <p class=":uno: text-sm font-medium text-gray-700 mb-2">
+            检测到 {{ pendingMatches.length }} 个实况照片配对：
+          </p>
+          <div class=":uno: space-y-2 max-h-48 overflow-y-auto">
+            <div
+              v-for="(match, index) in pendingMatches"
+              :key="index"
+              class=":uno: flex items-center gap-2 p-2 bg-amber-50 rounded-lg border border-amber-200"
+            >
+              <span class=":uno: rounded bg-amber-500 px-1.5 py-0.5 text-xs text-white">LIVE</span>
+              <span class=":uno: text-sm text-gray-600 truncate">{{ match.baseName }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 未配对的图片 -->
+        <div v-if="pendingUnmatchedFiles.filter(f => f.type.startsWith('image/')).length > 0">
+          <p class=":uno: text-sm font-medium text-gray-700 mb-2">
+            {{ pendingUnmatchedFiles.filter(f => f.type.startsWith('image/')).length }} 张普通图片：
+          </p>
+          <div class=":uno: space-y-2 max-h-32 overflow-y-auto">
+            <div
+              v-for="(file, index) in pendingUnmatchedFiles.filter(f => f.type.startsWith('image/'))"
+              :key="index"
+              class=":uno: flex items-center gap-2 p-2 bg-gray-50 rounded-lg border"
+            >
+              <span class=":uno: text-sm text-gray-600 truncate">{{ file.name }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 未配对的视频（会被忽略） -->
+        <div v-if="pendingUnmatchedFiles.filter(f => f.type.startsWith('video/')).length > 0">
+          <p class=":uno: text-xs text-gray-400">
+            {{ pendingUnmatchedFiles.filter(f => f.type.startsWith('video/')).length }} 个视频未匹配到图片，将被忽略
+          </p>
+        </div>
+
+        <!-- 上传进度 -->
+        <div v-if="livePhotoUploading" class=":uno: text-center">
+          <p class=":uno: text-sm text-gray-600">
+            正在上传 {{ batchUploadProgress.current }} / {{ batchUploadProgress.total }}
+          </p>
+        </div>
+      </div>
+
+      <!-- 单文件模式 -->
+      <div v-else class=":uno: flex flex-col items-center space-y-4">
         <div class=":uno: relative aspect-square w-48 overflow-hidden rounded-lg border">
           <img
             v-if="livePhotoPreviewUrl"
@@ -531,8 +684,17 @@ function handleLivePhotoModalClose() {
 
       <template #footer>
         <VSpace>
+          <!-- 批量上传步骤 -->
+          <template v-if="livePhotoStep === 'batch'">
+            <VButton @click="handleLivePhotoModalClose">
+              取消
+            </VButton>
+            <VButton type="primary" :loading="livePhotoUploading" @click="handleBatchUpload">
+              开始上传
+            </VButton>
+          </template>
           <!-- 选择视频步骤 -->
-          <template v-if="livePhotoStep === 'video'">
+          <template v-else-if="livePhotoStep === 'video'">
             <VButton @click="handleLivePhotoConfirm(false)">
               仅上传图片
             </VButton>
