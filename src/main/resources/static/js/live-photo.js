@@ -364,6 +364,8 @@
     // 播放控制
     let isPlaying = false;
     let longPressTimer = null;
+    let lastTapTime = 0;
+    let tapTimeout = null;
 
     function startPlaying() {
       if (isPlaying) return;
@@ -394,16 +396,37 @@
     container.addEventListener('touchstart', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      longPressTimer = setTimeout(startPlaying, 150);
+
+      const now = Date.now();
+      const timeSinceLastTap = now - lastTapTime;
+
+      // 检测双击 (两次点击间隔 < 300ms)
+      if (timeSinceLastTap < 300 && timeSinceLastTap > 0) {
+        // 双击 - 打开模态框
+        clearTimeout(tapTimeout);
+        clearTimeout(longPressTimer);
+        lastTapTime = 0;
+        openModal(imageUrl, videoUrl);
+        return;
+      }
+
+      lastTapTime = now;
+
+      // 延迟启动长按计时器，避免与双击冲突
+      tapTimeout = setTimeout(() => {
+        longPressTimer = setTimeout(startPlaying, 150);
+      }, 150);
     }, { passive: false });
 
     container.addEventListener('touchend', () => {
       clearTimeout(longPressTimer);
+      clearTimeout(tapTimeout);
       stopPlaying();
     });
 
     container.addEventListener('touchcancel', () => {
       clearTimeout(longPressTimer);
+      clearTimeout(tapTimeout);
       stopPlaying();
     });
 
@@ -411,7 +434,7 @@
     container.addEventListener('contextmenu', (e) => e.preventDefault());
     container.addEventListener('click', (e) => e.stopPropagation());
 
-    // 双击放大查看
+    // 双击放大查看 (桌面端)
     container.addEventListener('dblclick', (e) => {
       e.preventDefault();
       e.stopPropagation();
