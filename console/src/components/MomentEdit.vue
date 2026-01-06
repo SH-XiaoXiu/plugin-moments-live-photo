@@ -3,7 +3,7 @@ import { momentsConsoleApiClient, momentsCoreApiClient } from "@/api";
 import type { Moment, MomentMedia, MomentMediaTypeEnum } from "@/api/generated";
 import MediaCard from "@/components/MediaCard.vue";
 import { useConsoleTagQueryFetch } from "@/composables/use-tag";
-import { isLivePhotoFile, parseLivePhoto, convertHeicToJpeg, isHeicFile, detectLivePhotoMatches, type LivePhotoData, type LivePhotoMatch } from "@/composables/use-live-photo";
+import { isLivePhotoFile, parseLivePhoto, convertHeicToJpeg, isHeicFile, detectLivePhotoMatches, findStillImageTime, type LivePhotoData, type LivePhotoMatch } from "@/composables/use-live-photo";
 import { IconEye, IconEyeOff, Toast, VButton, VLoading, VModal, VSpace } from "@halo-dev/components";
 import { consoleApiClient } from "@halo-dev/api-client";
 import type { AttachmentLike } from "@halo-dev/ui-shared";
@@ -316,16 +316,110 @@ const pendingLivePhoto = ref<LivePhotoData | null>(null);
 const pendingImageFile = ref<File | null>(null);
 const pendingVideoFile = ref<File | null>(null);
 const livePhotoPreviewUrl = ref<string>("");
-const livePhotoStep = ref<"image" | "video" | "confirm" | "batch">("image");
+const livePhotoStep = ref<"source" | "image" | "video" | "confirm" | "batch" | "library-image" | "library-video">("source");
 // 批量上传相关
 const pendingMatches = ref<LivePhotoMatch[]>([]);
 const pendingUnmatchedFiles = ref<File[]>([]);
 const batchUploadProgress = ref({ current: 0, total: 0 });
+// 媒体库选择相关
+const livePhotoLibraryImageSelector = ref(false);
+const livePhotoLibraryVideoSelector = ref(false);
+const pendingLibraryImageUrl = ref<string>("");
 
 function handleLivePhotoClick() {
   if (!addMediumVerify()) return;
-  livePhotoStep.value = "image";
-  livePhotoImageInputRef.value?.click();
+  livePhotoStep.value = "source";
+  livePhotoModalVisible.value = true;
+}
+
+function handleLivePhotoSourceSelect(source: "local" | "library") {
+  if (source === "local") {
+    livePhotoStep.value = "image";
+    livePhotoModalVisible.value = false;
+    livePhotoImageInputRef.value?.click();
+  } else {
+    livePhotoStep.value = "library-image";
+    livePhotoModalVisible.value = false;
+    livePhotoLibraryImageSelector.value = true;
+  }
+}
+
+async function handleLibraryImageSelect(attachments: AttachmentLike[]) {
+  if (attachments.length === 0) return;
+
+  const attachment = attachments[0];
+  let imageUrl = "";
+
+  if (typeof attachment === "string") {
+    imageUrl = attachment;
+  } else if ("url" in attachment) {
+    imageUrl = attachment.url;
+  } else if ("spec" in attachment) {
+    imageUrl = attachment.status?.permalink || "";
+  }
+
+  if (!imageUrl) {
+    Toast.error("无法获取图片地址");
+    return;
+  }
+
+  pendingLibraryImageUrl.value = imageUrl;
+  livePhotoPreviewUrl.value = imageUrl;
+  livePhotoStep.value = "library-video";
+  livePhotoLibraryImageSelector.value = false;
+  livePhotoLibraryVideoSelector.value = true;
+}
+
+async function handleLibraryVideoSelect(attachments: AttachmentLike[]) {
+  if (attachments.length === 0) return;
+
+  const attachment = attachments[0];
+  let videoUrl = "";
+
+  if (typeof attachment === "string") {
+    videoUrl = attachment;
+  } else if ("url" in attachment) {
+    videoUrl = attachment.url;
+  } else if ("spec" in attachment) {
+    videoUrl = attachment.status?.permalink || "";
+  }
+
+  if (!videoUrl) {
+    Toast.error("无法获取视频地址");
+    return;
+  }
+
+  livePhotoLibraryVideoSelector.value = false;
+  livePhotoUploading.value = true;
+
+  try {
+    // 计算静态图对应的视频时间戳
+    let stillImageTime: number | undefined;
+    try {
+      stillImageTime = await findStillImageTime(pendingLibraryImageUrl.value, videoUrl);
+    } catch (e) {
+      console.warn("计算静态图时间戳失败:", e);
+    }
+
+    if (!formState.value.spec.content.medium) {
+      formState.value.spec.content.medium = [];
+    }
+
+    formState.value.spec.content.medium.push({
+      type: "LIVE_PHOTO" as MomentMediaTypeEnum,
+      url: pendingLibraryImageUrl.value,
+      videoUrl: videoUrl,
+      originType: "image/jpeg",
+      stillImageTime,
+    } as MomentMedia);
+
+    Toast.success("实况照片添加成功");
+  } catch (error) {
+    Toast.error("添加失败：" + (error as Error).message);
+  } finally {
+    livePhotoUploading.value = false;
+    cleanupLivePhotoState();
+  }
 }
 
 async function handleLivePhotoFileChange(event: Event) {
@@ -443,12 +537,23 @@ async function handleLivePhotoConfirm(keepLiveEffect: boolean) {
         });
       const videoUrl = videoAttachment.status?.permalink;
 
+      // 计算静态图对应的视频时间戳
+      let stillImageTime: number | undefined;
+      if (imageUrl && videoUrl) {
+        try {
+          stillImageTime = await findStillImageTime(imageUrl, videoUrl);
+        } catch (e) {
+          console.warn("计算静态图时间戳失败:", e);
+        }
+      }
+
       // 添加 LIVE_PHOTO 类型
       formState.value.spec.content.medium.push({
         type: "LIVE_PHOTO" as MomentMediaTypeEnum,
         url: imageUrl,
         videoUrl: videoUrl,
         originType: imageFile.type,
+        stillImageTime,
       } as MomentMedia);
       Toast.success("实况照片上传成功");
     } else {
@@ -470,17 +575,21 @@ async function handleLivePhotoConfirm(keepLiveEffect: boolean) {
 }
 
 function cleanupLivePhotoState() {
-  if (livePhotoPreviewUrl.value) {
+  if (livePhotoPreviewUrl.value && livePhotoPreviewUrl.value.startsWith("blob:")) {
     URL.revokeObjectURL(livePhotoPreviewUrl.value);
-    livePhotoPreviewUrl.value = "";
   }
+  livePhotoPreviewUrl.value = "";
   pendingLivePhoto.value = null;
   pendingImageFile.value = null;
   pendingVideoFile.value = null;
   pendingMatches.value = [];
   pendingUnmatchedFiles.value = [];
   batchUploadProgress.value = { current: 0, total: 0 };
-  livePhotoStep.value = "image";
+  livePhotoStep.value = "source";
+  // 媒体库选择相关
+  pendingLibraryImageUrl.value = "";
+  livePhotoLibraryImageSelector.value = false;
+  livePhotoLibraryVideoSelector.value = false;
 }
 
 function handleLivePhotoModalClose() {
@@ -525,11 +634,22 @@ async function handleBatchUpload() {
         });
       const videoUrl = videoAttachment.status?.permalink;
 
+      // 计算静态图对应的视频时间戳
+      let stillImageTime: number | undefined;
+      if (imageUrl && videoUrl) {
+        try {
+          stillImageTime = await findStillImageTime(imageUrl, videoUrl);
+        } catch (e) {
+          console.warn("计算静态图时间戳失败:", e);
+        }
+      }
+
       formState.value.spec.content.medium.push({
         type: "LIVE_PHOTO" as MomentMediaTypeEnum,
         url: imageUrl || "",
         videoUrl: videoUrl || "",
         originType: match.imageFile.type,
+        stillImageTime,
       } as MomentMedia);
     }
 
@@ -609,15 +729,63 @@ async function handleBatchUpload() {
       @change="handleLivePhotoVideoChange"
     />
 
+    <!-- Live Photo 媒体库图片选择器 -->
+    <AttachmentSelectorModal
+      v-model:visible="livePhotoLibraryImageSelector"
+      v-permission="['system:attachments:view']"
+      :min="1"
+      :max="1"
+      :accepts="['image/*']"
+      @select="handleLibraryImageSelect"
+    />
+
+    <!-- Live Photo 媒体库视频选择器 -->
+    <AttachmentSelectorModal
+      v-model:visible="livePhotoLibraryVideoSelector"
+      v-permission="['system:attachments:view']"
+      :min="1"
+      :max="1"
+      :accepts="['video/*']"
+      @select="handleLibraryVideoSelect"
+    />
+
     <!-- Live Photo 弹窗 -->
     <VModal
       :visible="livePhotoModalVisible"
-      :title="livePhotoStep === 'video' ? '选择实况视频' : livePhotoStep === 'batch' ? '批量上传' : '实况照片'"
+      :title="livePhotoStep === 'source' ? '选择来源' : livePhotoStep === 'video' ? '选择实况视频' : livePhotoStep === 'batch' ? '批量上传' : '实况照片'"
       :width="livePhotoStep === 'batch' ? 500 : 400"
       @close="handleLivePhotoModalClose"
     >
+      <!-- 来源选择 -->
+      <div v-if="livePhotoStep === 'source'" class=":uno: space-y-3">
+        <div
+          class=":uno: flex items-center gap-3 p-4 rounded-lg border cursor-pointer hover:bg-gray-50 transition-colors"
+          @click="handleLivePhotoSourceSelect('local')"
+        >
+          <div class=":uno: flex-shrink-0 w-10 h-10 rounded-full bg-amber-100 flex items-center justify-center">
+            <TablerLivePhoto class=":uno: text-amber-600 text-lg" />
+          </div>
+          <div>
+            <p class=":uno: text-sm font-medium text-gray-900">本地上传</p>
+            <p class=":uno: text-xs text-gray-500">选择本地的 .livp 或图片+视频文件</p>
+          </div>
+        </div>
+        <div
+          class=":uno: flex items-center gap-3 p-4 rounded-lg border cursor-pointer hover:bg-gray-50 transition-colors"
+          @click="handleLivePhotoSourceSelect('library')"
+        >
+          <div class=":uno: flex-shrink-0 w-10 h-10 rounded-full bg-sky-100 flex items-center justify-center">
+            <TablerPhoto class=":uno: text-sky-600 text-lg" />
+          </div>
+          <div>
+            <p class=":uno: text-sm font-medium text-gray-900">从媒体库选择</p>
+            <p class=":uno: text-xs text-gray-500">分别选择已上传的图片和视频</p>
+          </div>
+        </div>
+      </div>
+
       <!-- 批量上传模式 -->
-      <div v-if="livePhotoStep === 'batch'" class=":uno: space-y-4">
+      <div v-else-if="livePhotoStep === 'batch'" class=":uno: space-y-4">
         <!-- Live Photo 配对 -->
         <div v-if="pendingMatches.length > 0">
           <p class=":uno: text-sm font-medium text-gray-700 mb-2">
@@ -694,8 +862,14 @@ async function handleBatchUpload() {
 
       <template #footer>
         <VSpace>
+          <!-- 来源选择步骤 -->
+          <template v-if="livePhotoStep === 'source'">
+            <VButton @click="handleLivePhotoModalClose">
+              取消
+            </VButton>
+          </template>
           <!-- 批量上传步骤 -->
-          <template v-if="livePhotoStep === 'batch'">
+          <template v-else-if="livePhotoStep === 'batch'">
             <VButton @click="handleLivePhotoModalClose">
               取消
             </VButton>

@@ -188,3 +188,131 @@ function getMimeType(filename: string): string {
   };
   return mimeTypes[ext || ""] || "application/octet-stream";
 }
+
+/**
+ * 计算两个 ImageData 的相似度（0-1，1 为完全相同）
+ */
+function calculateSimilarity(data1: ImageData, data2: ImageData): number {
+  const pixels1 = data1.data;
+  const pixels2 = data2.data;
+  const len = Math.min(pixels1.length, pixels2.length);
+
+  let diff = 0;
+  // 每4个值为一个像素 (R, G, B, A)，跳过 alpha
+  for (let i = 0; i < len; i += 4) {
+    diff += Math.abs(pixels1[i] - pixels2[i]); // R
+    diff += Math.abs(pixels1[i + 1] - pixels2[i + 1]); // G
+    diff += Math.abs(pixels1[i + 2] - pixels2[i + 2]); // B
+  }
+
+  const maxDiff = (len / 4) * 3 * 255;
+  return 1 - diff / maxDiff;
+}
+
+/**
+ * 从视频中提取指定时间的帧
+ */
+function extractFrame(
+  video: HTMLVideoElement,
+  canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+  time: number
+): Promise<ImageData> {
+  return new Promise((resolve, reject) => {
+    const onSeeked = () => {
+      video.removeEventListener("seeked", onSeeked);
+      try {
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        resolve(ctx.getImageData(0, 0, canvas.width, canvas.height));
+      } catch (e) {
+        reject(e);
+      }
+    };
+    video.addEventListener("seeked", onSeeked);
+    video.currentTime = time;
+  });
+}
+
+/**
+ * 从视频 URL 中找到与图片最匹配的帧时间戳
+ * @param imageUrl 静态图片 URL
+ * @param videoUrl 视频 URL
+ * @param sampleInterval 采样间隔（秒），默认 0.1
+ * @returns 最匹配帧的时间戳（秒）
+ */
+export async function findStillImageTime(
+  imageUrl: string,
+  videoUrl: string,
+  sampleInterval = 0.1
+): Promise<number> {
+  // 缩小尺寸以提高性能
+  const SAMPLE_SIZE = 64;
+
+  // 加载图片
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  await new Promise<void>((resolve, reject) => {
+    img.onload = () => resolve();
+    img.onerror = reject;
+    img.src = imageUrl;
+  });
+
+  // 创建 canvas 并绘制静态图
+  const imgCanvas = document.createElement("canvas");
+  imgCanvas.width = SAMPLE_SIZE;
+  imgCanvas.height = SAMPLE_SIZE;
+  const imgCtx = imgCanvas.getContext("2d")!;
+  imgCtx.drawImage(img, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
+  const imgData = imgCtx.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
+
+  // 创建视频元素
+  const video = document.createElement("video");
+  video.crossOrigin = "anonymous";
+  video.muted = true;
+  video.preload = "auto";
+
+  await new Promise<void>((resolve, reject) => {
+    video.onloadedmetadata = () => resolve();
+    video.onerror = reject;
+    video.src = videoUrl;
+  });
+
+  // 等待视频可以播放
+  await new Promise<void>((resolve) => {
+    if (video.readyState >= 2) {
+      resolve();
+    } else {
+      video.oncanplay = () => resolve();
+    }
+  });
+
+  const duration = video.duration;
+  const videoCanvas = document.createElement("canvas");
+  videoCanvas.width = SAMPLE_SIZE;
+  videoCanvas.height = SAMPLE_SIZE;
+  const videoCtx = videoCanvas.getContext("2d")!;
+
+  let bestTime = duration; // 默认最后一帧
+  let bestSimilarity = 0;
+
+  // 从视频中采样帧并比较
+  for (let t = 0; t <= duration; t += sampleInterval) {
+    try {
+      const frameData = await extractFrame(video, videoCanvas, videoCtx, t);
+      const similarity = calculateSimilarity(imgData, frameData);
+
+      if (similarity > bestSimilarity) {
+        bestSimilarity = similarity;
+        bestTime = t;
+      }
+    } catch {
+      // 忽略无法提取的帧
+    }
+  }
+
+  // 清理
+  video.src = "";
+  video.load();
+
+  return bestTime;
+}

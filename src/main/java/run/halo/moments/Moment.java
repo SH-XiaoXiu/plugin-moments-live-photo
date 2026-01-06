@@ -89,6 +89,9 @@ public class Moment extends AbstractExtension {
 
         @Schema(description = "Video URL for Live Photo")
         private String videoUrl;
+
+        @Schema(description = "Still image timestamp in video (seconds) for Live Photo")
+        private Double stillImageTime;
     }
 
     public enum MomentMediaType {
