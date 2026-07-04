@@ -35,7 +35,7 @@ rules:
     resources: ["moments"]
     verbs: ["create", "patch", "update", "delete", "deletecollection"]
   - apiGroups: ["console.api.moment.halo.run"]
-    resources: ["moments", "tags"]
+    resources: ["moments", "tags", "live-photo"]
     verbs: ["create", "patch", "update", "delete", "deletecollection"]
 ---
 apiVersion: v1alpha1
@@ -51,7 +51,7 @@ metadata:
       ["uc:plugin:moments:publish"]
 rules:
   - apiGroups: ["uc.api.moment.halo.run"]
-    resources: ["moments", "tags"]
+    resources: ["moments", "tags", "live-photo"]
     verbs: ["get", "list", "create", "update"]
 ---
 apiVersion: v1alpha1
@@ -83,3 +83,16 @@ rules:
   - apiGroups: ["uc.api.moment.halo.run"]
     resources: ["moments", "tags"]
     verbs: ["delete", "deletecollection"]
+---
+apiVersion: v1alpha1
+kind: "Role"
+metadata:
+  name: role-template-moments-anonymous
+  labels:
+    halo.run/role-template: "true"
+    halo.run/hidden: "true"
+    rbac.authorization.halo.run/aggregate-to-anonymous: "true"
+rules:
+  - apiGroups: [ "api.moment.halo.run" ]
+    resources: [ "moments" ]
+    verbs: [ "get", "list" ]

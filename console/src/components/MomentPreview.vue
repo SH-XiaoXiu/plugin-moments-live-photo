@@ -29,10 +29,9 @@ const queryClient = useQueryClient();
 const vLazy = {
   mounted: (el: HTMLElement) => {
     // iframe
-    const iframes = el.querySelectorAll<any>("iframe");
-    iframes.forEach((iframe: any) => {
+    const iframes = el.querySelectorAll("iframe");
+    iframes.forEach((iframe) => {
       iframe.loading = "lazy";
-      iframe.importance = "low";
     });
     // 图片
     const imgs = el.querySelectorAll<HTMLImageElement>("img,image");
@@ -51,10 +50,10 @@ const vLazy = {
 const vTag = {
   mounted: (el: HTMLElement) => {
     const tagNodes = el.querySelectorAll("a.tag");
-    for (let node of tagNodes) {
+    for (const node of tagNodes) {
       node.addEventListener("click", (event) => {
         event.preventDefault();
-        let tagName = node.textContent;
+        const tagName = node.textContent;
         if (tagName) {
           updateTagQuery(node.textContent || "");
         }
@@ -180,6 +179,20 @@ defineOptions({
                 <LucideFileVideo />
                 <span class=":uno: text-xs text-gray-500 font-sans">
                   {{ getExtname(media.originType) }}
+                </span>
+              </div>
+            </template>
+            <template v-else-if="media.type == 'LIVE_PHOTO'">
+              <div class=":uno: relative size-full">
+                <img
+                  :src="utils.attachment.getThumbnailUrl((media.posterUrl || media.url)!, 'S')"
+                  class=":uno: size-full object-cover"
+                  loading="lazy"
+                />
+                <span
+                  class=":uno: absolute left-1 top-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-white"
+                >
+                  LIVE
                 </span>
               </div>
             </template>

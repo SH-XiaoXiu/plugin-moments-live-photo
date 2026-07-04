@@ -53,7 +53,7 @@ const startDate = computed(() => {
   return utils.date.dayjs(date).endOf("day").toISOString();
 });
 const endDate = computed(() => {
-  let endTime: Date = momentsRangeTime.value[1];
+  const endTime: Date = momentsRangeTime.value[1];
 
   if (!endTime) {
     return;
@@ -130,9 +130,9 @@ usePluginShikiScriptLoader();
       <MingcuteMomentsLine />
     </template>
     <template #actions>
-      <VButton @click="handleJumpToFrontDesk">
+      <VButton @click="handleJumpToFrontDesk" size="sm" ghost>
         <template #icon>
-          <IconExternalLinkLine class=":uno: size-full" />
+          <IconExternalLinkLine />
         </template>
         跳转到前台
       </VButton>

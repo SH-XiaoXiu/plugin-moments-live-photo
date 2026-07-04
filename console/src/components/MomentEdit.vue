@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 import { momentsConsoleApiClient, momentsCoreApiClient } from "@/api";
 import type { Moment, MomentMedia, MomentMediaTypeEnum } from "@/api/generated";
+import LivePhotoUploadModal from "@/components/LivePhotoUploadModal.vue";
 import MediaCard from "@/components/MediaCard.vue";
 import { useConsoleTagQueryFetch } from "@/composables/use-tag";
 import { IconEye, IconEyeOff, Toast, VButton, VLoading } from "@halo-dev/components";
@@ -9,6 +10,7 @@ import { useQueryClient } from "@tanstack/vue-query";
 import { cloneDeep } from "es-toolkit";
 import { computed, defineAsyncComponent, onMounted, ref, toRaw } from "vue";
 import SendMoment from "~icons/ic/sharp-send";
+import TablerLivePhoto from "~icons/tabler/live-photo";
 import TablerPhoto from "~icons/tabler/photo";
 
 const TextEditor = defineAsyncComponent({
@@ -64,6 +66,7 @@ onMounted(() => {
 const formState = ref<Moment>(cloneDeep(initMoment));
 const saving = ref<boolean>(false);
 const attachmentSelectorModal = ref(false);
+const livePhotoUploadModal = ref(false);
 const isUpdateMode = computed(() => !!formState.value.metadata.creationTimestamp);
 const isEditorEmpty = ref<boolean>(true);
 const handlerCreateOrUpdateMoment = async () => {
@@ -130,11 +133,11 @@ const handleUpdate = async () => {
 
 const parse = new DOMParser();
 const queryEditorTags = function () {
-  let tags: Set<string> = new Set();
-  let document: Document = parse.parseFromString(formState.value.spec.content.raw!, "text/html");
-  let nodeList: NodeList = document.querySelectorAll("a.tag");
+  const tags: Set<string> = new Set();
+  const document: Document = parse.parseFromString(formState.value.spec.content.raw!, "text/html");
+  const nodeList: NodeList = document.querySelectorAll("a.tag");
   if (nodeList) {
-    for (let tagNode of nodeList) {
+    for (const tagNode of nodeList) {
       if (tagNode.textContent) {
         tags.add(tagNode.textContent);
       }
@@ -219,7 +222,7 @@ const onAttachmentsSelect = async (attachments: AttachmentLike[]) => {
     if (!media.type) {
       return false;
     }
-    let fileType = media.type.split("/")[0];
+    const fileType = media.type.split("/")[0];
     formState.value.spec.content.medium?.push({
       type: mediumWhitelist.get(fileType),
       url: media.url,
@@ -229,7 +232,7 @@ const onAttachmentsSelect = async (attachments: AttachmentLike[]) => {
 };
 
 const saveDisable = computed(() => {
-  let medium = formState.value.spec.content.medium;
+  const medium = formState.value.spec.content.medium;
   if (medium !== undefined && medium.length > 0 && medium.length <= 9) {
     return false;
   }
@@ -238,7 +241,7 @@ const saveDisable = computed(() => {
   }
 
   if (isUpdateMode.value) {
-    let oldVisible = props.moment?.spec.visible;
+    const oldVisible = props.moment?.spec.visible;
     if (oldVisible != formState.value.spec.visible) {
       return false;
     }
@@ -248,11 +251,11 @@ const saveDisable = computed(() => {
 });
 
 const removeMedium = (media: MomentMedia) => {
-  let formMedium = formState.value.spec.content.medium;
+  const formMedium = formState.value.spec.content.medium;
   if (!formMedium) {
     return;
   }
-  let index: number = formMedium.indexOf(media);
+  const index: number = formMedium.indexOf(media);
   if (index > -1) {
     formMedium.splice(index, 1);
   }
@@ -270,7 +273,7 @@ const addMediumVerify = (media?: {
   displayName?: string;
   type?: string;
 }) => {
-  let formMedium = formState.value.spec.content.medium;
+  const formMedium = formState.value.spec.content.medium;
   if (!formMedium || formMedium.length == 0) {
     return true;
   }
@@ -290,6 +293,18 @@ const addMediumVerify = (media?: {
   return true;
 };
 
+function handleAddLivePhotoMedia(mediaList: MomentMedia[]) {
+  if (!formState.value.spec.content.medium) {
+    formState.value.spec.content.medium = [];
+  }
+  mediaList.forEach((media) => {
+    if (!addMediumVerify({ url: media.url || "", type: media.originType })) {
+      return;
+    }
+    formState.value.spec.content.medium?.push(media);
+  });
+}
+
 function handleToggleVisible() {
   // @unocss-skip-start
   const { visible: currentVisible } = formState.value.spec;
@@ -308,12 +323,18 @@ function handleKeydown(event: KeyboardEvent) {
 <template>
   <div class=":uno: card shrink overflow-hidden border rounded-md bg-white">
     <AttachmentSelectorModal
-      v-model:visible="attachmentSelectorModal"
+      v-if="attachmentSelectorModal"
       v-permission="['system:attachments:view']"
       :min="1"
       :max="9"
       :accepts="accepts"
       @select="onAttachmentsSelect"
+      @close="attachmentSelectorModal = false"
+    />
+    <LivePhotoUploadModal
+      v-model:visible="livePhotoUploadModal"
+      target="console"
+      @add-media="handleAddLivePhotoMedia"
     />
     <TextEditor
       v-model:raw="formState.spec.content.raw"
@@ -336,15 +357,24 @@ function handleKeydown(event: KeyboardEvent) {
       </ul>
     </div>
     <div class=":uno: flex justify-between bg-white px-3.5 py-2">
-      <div class=":uno: h-fit">
-        <div
+      <div class=":uno: flex h-fit gap-1">
+        <button
+          type="button"
           class=":uno: group flex cursor-pointer items-center justify-center rounded-full p-2 hover:bg-sky-600/10"
+          @click="addMediumVerify() && (attachmentSelectorModal = true)"
         >
-          <TablerPhoto
-            class=":uno: size-full text-base text-gray-600 group-hover:text-sky-600"
-            @click="addMediumVerify() && (attachmentSelectorModal = true)"
+          <TablerPhoto class=":uno: size-full text-base text-gray-600 group-hover:text-sky-600" />
+        </button>
+        <button
+          v-tooltip="{ content: '上传实况照片' }"
+          type="button"
+          class=":uno: group flex cursor-pointer items-center justify-center rounded-full p-2 hover:bg-amber-600/10"
+          @click="addMediumVerify() && (livePhotoUploadModal = true)"
+        >
+          <TablerLivePhoto
+            class=":uno: size-full text-base text-gray-600 group-hover:text-amber-600"
           />
-        </div>
+        </button>
       </div>
 
       <div class=":uno: flex items-center space-x-2.5">

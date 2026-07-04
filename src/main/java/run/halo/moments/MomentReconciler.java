@@ -1,6 +1,6 @@
 package run.halo.moments;
 
-import static run.halo.app.extension.index.query.QueryFactory.equal;
+import static run.halo.app.extension.index.query.Queries.equal;
 
 import java.time.Instant;
 import java.util.Set;
@@ -86,7 +86,7 @@ public class MomentReconciler implements Reconciler<Reconciler.Request> {
             .workerCount(5)
             .onAddMatcher(DefaultExtensionMatcher.builder(client, moment.groupVersionKind())
                 .fieldSelector(
-                    FieldSelector.of(equal(Moment.REQUIRE_SYNC_ON_STARTUP_INDEX_NAME, "true"))
+                    FieldSelector.of(equal(Moment.REQUIRE_SYNC_ON_STARTUP_INDEX_NAME, Boolean.TRUE))
                 )
                 .build()
             )

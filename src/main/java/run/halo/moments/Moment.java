@@ -86,6 +86,18 @@ public class Moment extends AbstractExtension {
 
         @Schema(description = "Origin type of media.")
         private String originType;
+
+        @Schema(description = "Poster URL for rich media, defaults to url if empty.")
+        private String posterUrl;
+
+        @Schema(description = "Bandwidth-friendly preview video URL for Live Photo.")
+        private String previewVideoUrl;
+
+        @Schema(description = "Original or full quality video URL for Live Photo.")
+        private String videoUrl;
+
+        @Schema(description = "Still image timestamp in video seconds for Live Photo.")
+        private Double stillImageTime;
     }
 
     public enum MomentMediaType {
@@ -93,6 +105,7 @@ public class Moment extends AbstractExtension {
         VIDEO,
         POST,
         AUDIO,
+        LIVE_PHOTO,
         // TODO Might add more types here in the future
     }
 
@@ -122,5 +135,13 @@ public class Moment extends AbstractExtension {
             }
             return null;
         }
+    }
+
+    public boolean isApproved() {
+        return Boolean.TRUE.equals(this.getSpec().getApproved());
+    }
+
+    public boolean isPubliclyVisible() {
+        return MomentVisible.PUBLIC.equals(this.getSpec().getVisible());
     }
 }

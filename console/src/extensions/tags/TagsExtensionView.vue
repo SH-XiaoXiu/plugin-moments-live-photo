@@ -25,7 +25,7 @@ const selectedIndex = ref(0);
 const keyword = ref<string | undefined>(props.query);
 
 const inputIntervalTime = 100;
-const timeInterval = ref(-1);
+const timeInterval = ref<ReturnType<typeof setInterval> | undefined>();
 const inputTimestamp = ref<number>(0);
 
 const { data: tags } = props.tagQueryFetch({

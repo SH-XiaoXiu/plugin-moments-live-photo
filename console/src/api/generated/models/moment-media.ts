@@ -27,6 +27,24 @@ export interface MomentMedia {
      */
     'originType'?: string;
     /**
+     * Poster URL for rich media, defaults to url if empty.
+     * @type {string}
+     * @memberof MomentMedia
+     */
+    'posterUrl'?: string;
+    /**
+     * Bandwidth-friendly preview video URL for Live Photo.
+     * @type {string}
+     * @memberof MomentMedia
+     */
+    'previewVideoUrl'?: string;
+    /**
+     * Still image timestamp in video seconds for Live Photo.
+     * @type {number}
+     * @memberof MomentMedia
+     */
+    'stillImageTime'?: number;
+    /**
      * Type of media
      * @type {string}
      * @memberof MomentMedia
@@ -38,15 +56,21 @@ export interface MomentMedia {
      * @memberof MomentMedia
      */
     'url'?: string;
+    /**
+     * Original or full quality video URL for Live Photo.
+     * @type {string}
+     * @memberof MomentMedia
+     */
+    'videoUrl'?: string;
 }
 
 export const MomentMediaTypeEnum = {
     Photo: 'PHOTO',
     Video: 'VIDEO',
     Post: 'POST',
-    Audio: 'AUDIO'
+    Audio: 'AUDIO',
+    LivePhoto: 'LIVE_PHOTO'
 } as const;
 
 export type MomentMediaTypeEnum = typeof MomentMediaTypeEnum[keyof typeof MomentMediaTypeEnum];
-
 

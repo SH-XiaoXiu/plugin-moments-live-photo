@@ -24,14 +24,14 @@ const canPlayType = (type?: string) => {
   if (!type) {
     return false;
   }
-  let obj = document.createElement("video");
+  const obj = document.createElement("video");
   return !!obj.canPlayType(type);
 };
 const audioType = (type?: string) => {
   if (!type) {
     return false;
   }
-  let obj = document.createElement("audio");
+  const obj = document.createElement("audio");
   return !!obj.canPlayType(type);
 };
 
@@ -55,6 +55,20 @@ const getExtname = (type?: string) => {
           class=":uno: size-full object-cover"
           loading="lazy"
         />
+      </div>
+    </template>
+    <template v-else-if="media.type == 'LIVE_PHOTO'">
+      <div class=":uno: aspect-square relative">
+        <img
+          :src="utils.attachment.getThumbnailUrl((media.posterUrl || media.url)!, 'S')"
+          class=":uno: size-full object-cover"
+          loading="lazy"
+        />
+        <span
+          class=":uno: absolute left-1 top-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-white"
+        >
+          LIVE
+        </span>
       </div>
     </template>
     <template v-else-if="media.type == 'VIDEO'">
